@@ -23,8 +23,16 @@ Deployed to **Vercel**.
 
 - **Next.js (App Router)** + **React 19** + **TypeScript strict**. App Router because the library
   is ESM-only with `'use client'` boundaries, and Vercel is the deploy target.
-- **Tailwind** for styling (follow the Tailwind rules in `mihai-coding-standards` — no
-  `transition-all`, compositor-only animation, no comments on `className` strings).
+- **Bun** is the package manager and runner (`bun install`, `bun run <script>`). The lockfile is
+  `bun.lock` — commit it, and never add a `package-lock.json`/`yarn.lock` alongside it.
+- **Biome** is the linter and formatter (not ESLint/Prettier). Config in `biome.json`: 2-space
+  indent, single quotes, no semicolons, 100 cols, trailing commas. `useImportType` is on and its
+  import organizer runs, so the `import type` rule from `mihai-coding-standards` is enforced by
+  tooling. CSS is excluded from Biome (Tailwind v4's `@theme` isn't valid CSS to Biome's parser) —
+  Tailwind/PostCSS owns it.
+- **Tailwind v4** for styling (follow the Tailwind rules in `mihai-coding-standards` — no
+  `transition-all`, compositor-only animation, no comments on `className` strings). CSS-first
+  config lives in `src/app/globals.css` (`@theme`), not a JS config file.
 - **ESM only.** `"type": "module"` behavior; no CommonJS.
 - **Node 22+** (the library requires it; local is Node 24).
 
@@ -92,29 +100,44 @@ stays green. From the library README:
 
 The defining UX of this site: live example on top, its real source below. The shown code must be
 the code that actually ran — **one source of truth, never a hand-maintained copy** (this is the
-DRY rule applied to the page itself). The intended mechanism: read the example component's own
-file text at build/request time in a **server component** (`node:fs`) and syntax-highlight it
-(build-time highlighter, e.g. Shiki — zero client JS, ESM, matches the library's performance
-ethos), while a sibling **client** component (`'use client'`) runs the live demo from that same
-file. Both point at one file path, so the demo and its printed source cannot drift.
+DRY rule applied to the page itself).
 
-The three examples to carry over from the playground (`../fc-react-dnd/playground/src`), rebuilt
-for Next.js and the published package:
+How it works, as built:
 
-1. **Sortable list** — per-row re-render counter; drag re-renders only the dragged row + the rows
-   it displaces. Includes the `DragOverlay` variant and the id-relative `onSortEnd` event panel.
-2. **Tree** — nesting by horizontal position, drop-into vs drop-between, cycle prevention,
-   un-nesting by dragging left, a locked node that refuses children, auto-expand-on-hover.
-3. **Comparison** — the same 24-row list built with fc-react-dnd and with dnd-kit, identical
-   re-render counters on every row, side by side. This is the page the whole site is built to earn.
+- Each example is a `'use client'` component in **`src/examples/`** (e.g. `tree-example.tsx`).
+- `src/components/source.tsx` is a **server component** that reads that same file with `node:fs`
+  and highlights it with **Shiki** (`src/lib/highlighter.ts`, a `globalThis`-cached singleton,
+  dual light/dark theme, zero client JS). `src/components/code-block.tsx` renders the result.
+- `ExampleShowcase` stacks the live client example over its `Source`. The live demo and the
+  printed source are read from **one file path**, so they cannot drift.
+- `Source` reads only from `src/examples/` — keep that base folder a **static literal** in the
+  `path.join`, or Turbopack traces the whole project (including `public/`) into the server output.
+- Pages are static, so the file read and highlight happen at **build time** and bake into the HTML.
+
+The three examples, rebuilt from the playground (`../fc-react-dnd/playground/src`) for Next.js and
+the published package:
+
+1. **Sortable list** (`sortable-list-example.tsx`) — the clean, idiomatic base case: objects in
+   state, ids derived once with `useMemo`, `applySortEnd` inside the updater. No instrumentation —
+   this one is the "how you use it" reference.
+2. **Tree** (`tree-example.tsx`) — nesting by horizontal position, drop-into vs drop-between, cycle
+   prevention, un-nesting by dragging left, a locked node that refuses children, auto-expand-on-
+   hover, a live `{ parentId, index, depth, mode }` projection panel.
+3. **Comparison** (`comparison-example.tsx`) — the same 24-row list built with fc-react-dnd and
+   with dnd-kit, an identical per-row re-render counter on both, side by side. The page the whole
+   site is built to earn. The counter helper lives in `src/examples/_shared/render-counter.tsx`.
 
 ## Commands
 
 ```bash
-npm run dev        # local dev server
-npm run build      # production build (must pass before deploy)
-npm run lint       # eslint
-npm run typecheck  # tsc --noEmit
+bun install        # install deps (writes bun.lock)
+bun run dev        # local dev server
+bun run build      # production build (must pass before deploy)
+bun run check      # biome: format + lint + organize imports, with --write
+bun run lint       # biome lint only
+bun run typecheck  # tsc --noEmit
 ```
 
-Run `build` + `typecheck` before considering a change done — Vercel builds from the same command.
+Run `check` + `typecheck` + `build` before considering a change done — Vercel builds `bun run
+build` from the same tree. Biome and `next build` both gate the deploy, so a green local run of the
+three is the contract.
